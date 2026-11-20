@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-type"
+version = "0.1.0"
+description = "Vietnamese offline speech-to-text for the focused text field"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26,<3",
+    "platformdirs>=4.2,<5",
+    "PySide6-Essentials>=6.7,<7",
+    "pyperclip>=1.9,<2",
+    "pynput>=1.7.7,<2",
+    "sounddevice>=0.5,<1",
+    "vosk>=0.3.45,<1",
+]
+
+[project.scripts]
+voice-type = "voice_type.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

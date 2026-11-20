@@ -1,0 +1,331 @@
+from __future__ import annotations
+
+import sys
+import threading
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QProgressBar,
+    QSpinBox,
+    QStyle,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+from pynput import keyboard
+import sounddevice as sd
+
+from .config import APP_NAME, AppConfig, model_directory
+from .inserter import TextInserter
+from .model import download_model, is_model_installed
+from .worker import TranscriptionWorker
+
+
+class AppSignals(QObject):
+    hotkey_pressed = Signal()
+    model_progress = Signal(int, int)
+    model_finished = Signal(str)
+    model_failed = Signal(str)
+
+
+class VoiceTypeWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.config = AppConfig.load()
+        self.inserter = TextInserter()
+        self.worker: TranscriptionWorker | None = None
+        self._downloading_model = False
+        self._hotkey_listener = None
+        self.signals = AppSignals()
+        self.signals.hotkey_pressed.connect(self.toggle_listening)
+        self.signals.model_progress.connect(self._update_download_progress)
+        self.signals.model_finished.connect(self._model_downloaded)
+        self.signals.model_failed.connect(self._model_download_failed)
+
+        self.setWindowTitle("VoiceType - Đọc tiếng Việt")
+        self.setMinimumWidth(440)
+        self._build_ui()
+        self._build_tray()
+        self._refresh_devices()
+        self._update_model_state()
+        self._start_hotkey_listener()
+
+    def _build_ui(self) -> None:
+        container = QWidget(self)
+        layout = QVBoxLayout(container)
+        self.status_label = QLabel("Đang kiểm tra mô hình…")
+        self.model_button = QPushButton("Tải mô hình tiếng Việt (78 MB)")
+        self.model_button.clicked.connect(self._download_model)
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        self.start_button = QPushButton("Bắt đầu nghe")
+        self.start_button.clicked.connect(self.toggle_listening)
+        self.preview_label = QLabel("Bản nhận dạng tạm thời sẽ hiện ở đây.")
+        self.preview_label.setWordWrap(True)
+
+        form = QFormLayout()
+        self.device_combo = QComboBox()
+        self.device_combo.currentIndexChanged.connect(self._device_changed)
+        refresh_button = QPushButton("Làm mới")
+        refresh_button.clicked.connect(self._refresh_devices)
+        device_row = QHBoxLayout()
+        device_row.addWidget(self.device_combo, 1)
+        device_row.addWidget(refresh_button)
+        device_widget = QWidget()
+        device_widget.setLayout(device_row)
+        form.addRow("Microphone:", device_widget)
+
+        self.pause_spin = QSpinBox()
+        self.pause_spin.setRange(1, 10)
+        self.pause_spin.setValue(round(self.config.pause_seconds))
+        self.pause_spin.setSuffix(" giây")
+        self.pause_spin.valueChanged.connect(self._pause_changed)
+        form.addRow("Kết thúc câu sau im lặng:", self.pause_spin)
+
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.model_button)
+        layout.addWidget(self.progress)
+        layout.addLayout(form)
+        layout.addWidget(self.start_button)
+        layout.addWidget(QLabel("Đang nhận dạng:"))
+        layout.addWidget(self.preview_label)
+        layout.addWidget(QLabel("Phím tắt toàn cục: F8 bật/tắt nghe"))
+        self.setCentralWidget(container)
+
+    def _build_tray(self) -> None:
+        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume)
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip(APP_NAME)
+        from PySide6.QtWidgets import QMenu
+
+        menu = QMenu(self)
+        show_action = QAction("Mở VoiceType", self)
+        show_action.triggered.connect(self.showNormal)
+        self.tray_toggle_action = QAction("Bắt đầu nghe", self)
+        self.tray_toggle_action.triggered.connect(self.toggle_listening)
+        quit_action = QAction("Thoát", self)
+        quit_action.triggered.connect(QApplication.instance().quit)
+        menu.addAction(show_action)
+        menu.addAction(self.tray_toggle_action)
+        menu.addSeparator()
+        menu.addAction(quit_action)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.show()
+
+    def _start_hotkey_listener(self) -> None:
+        try:
+            self._hotkey_listener = keyboard.GlobalHotKeys(
+                {"<f8>": lambda: self.signals.hotkey_pressed.emit()}
+            )
+            self._hotkey_listener.start()
+        except (OSError, RuntimeError) as error:
+            self.status_label.setText(f"Không thể bật phím tắt F8: {error}")
+
+    def _refresh_devices(self) -> None:
+        selected_device = self.config.input_device
+        self.device_combo.blockSignals(True)
+        self.device_combo.clear()
+        self.device_combo.addItem("Microphone mặc định", None)
+        try:
+            for index, device in enumerate(sd.query_devices()):
+                if device["max_input_channels"] > 0:
+                    self.device_combo.addItem(device["name"], index)
+        except Exception as error:
+            self.status_label.setText(f"Không lấy được danh sách microphone: {error}")
+
+        selected_index = self.device_combo.findData(selected_device)
+        self.device_combo.setCurrentIndex(max(selected_index, 0))
+        self.device_combo.blockSignals(False)
+
+    def _device_changed(self, index: int) -> None:
+        self.config.input_device = self.device_combo.itemData(index)
+        self._save_config()
+
+    def _pause_changed(self, value: int) -> None:
+        self.config.pause_seconds = float(value)
+        self._save_config()
+
+    def _save_config(self) -> None:
+        try:
+            self.config.save()
+        except OSError as error:
+            QMessageBox.critical(
+                self,
+                "Lỗi lưu cài đặt",
+                f"Không thể lưu cài đặt VoiceType:\n{error}",
+            )
+
+    def _update_model_state(self) -> None:
+        installed = is_model_installed()
+        self.model_button.setVisible(not installed)
+        self.start_button.setEnabled(installed)
+        if installed:
+            self.status_label.setText("Mô hình tiếng Việt đã sẵn sàng.")
+        else:
+            self.status_label.setText("Cần tải mô hình để bắt đầu nhận dạng offline.")
+
+    def _download_model(self) -> None:
+        if self._downloading_model:
+            return
+        self._downloading_model = True
+        self.model_button.setEnabled(False)
+        self.progress.setRange(0, 0)
+        self.progress.setVisible(True)
+        self.status_label.setText("Đang tải mô hình tiếng Việt…")
+
+        def report_progress(downloaded: int, total: int | None) -> None:
+            self.signals.model_progress.emit(downloaded, total or 0)
+
+        def run_download() -> None:
+            try:
+                path = download_model(report_progress)
+            except Exception as error:
+                self.signals.model_failed.emit(str(error))
+            else:
+                self.signals.model_finished.emit(str(path))
+
+        threading.Thread(target=run_download, daemon=True).start()
+
+    def _update_download_progress(self, downloaded: int, total: int) -> None:
+        if total > 0:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(min(100, downloaded * 100 // total))
+        else:
+            self.progress.setRange(0, 0)
+
+    def _model_downloaded(self, path: str) -> None:
+        self._downloading_model = False
+        self.progress.setVisible(False)
+        self.model_button.setEnabled(True)
+        self._update_model_state()
+        self.tray.showMessage(APP_NAME, "Đã cài mô hình tiếng Việt offline.")
+
+    def _model_download_failed(self, error: str) -> None:
+        self._downloading_model = False
+        self.progress.setVisible(False)
+        self.model_button.setEnabled(True)
+        self.status_label.setText("Không tải được mô hình.")
+        QMessageBox.critical(
+            self,
+            "Lỗi tải mô hình",
+            f"Không thể tải/cài mô hình tiếng Việt:\n{error}",
+        )
+
+    def toggle_listening(self) -> None:
+        if self.worker and self.worker.isRunning():
+            self.worker.requestInterruption()
+            self.start_button.setEnabled(False)
+            self.tray_toggle_action.setEnabled(False)
+            self.status_label.setText("Đang dừng và hoàn tất câu hiện tại…")
+            return
+
+        if not is_model_installed():
+            QMessageBox.information(
+                self,
+                "Chưa có mô hình",
+                "Hãy tải mô hình tiếng Việt trước khi bắt đầu.",
+            )
+            return
+
+        device = self.device_combo.currentData()
+        self.worker = TranscriptionWorker(
+            str(model_directory()),
+            device,
+            self.config.pause_seconds,
+            self.config.silence_threshold,
+        )
+        self.worker.status_changed.connect(self._status_changed)
+        self.worker.preview_changed.connect(self.preview_label.setText)
+        self.worker.sentence_ready.connect(self._insert_sentence)
+        self.worker.error_occurred.connect(self._show_worker_error)
+        self.worker.finished.connect(self._worker_finished)
+        self.start_button.setText("Dừng nghe")
+        self.tray_toggle_action.setText("Dừng nghe")
+        self.worker.start()
+
+    def _insert_sentence(self, sentence: str) -> None:
+        try:
+            self.inserter.insert(sentence + " ")
+        except Exception as error:
+            self._show_worker_error(
+                f"Không thể chèn văn bản. Hãy kiểm tra quyền Accessibility/"
+                f"clipboard trên macOS hoặc quyền nhập bàn phím: {error}"
+            )
+            return
+        self.tray.showMessage(APP_NAME, f"Đã chèn: {sentence}")
+
+    def _show_worker_error(self, error: str) -> None:
+        self.status_label.setText(f"Lỗi: {error}")
+        self.tray.showMessage(APP_NAME, error, QSystemTrayIcon.MessageIcon.Warning)
+
+    def _status_changed(self, status: str) -> None:
+        self.status_label.setText(status)
+        running = status == "Đang nạp mô hình tiếng Việt…" or status.startswith(
+            "Đang nghe tiếng Việt"
+        )
+        self.start_button.setEnabled(True)
+        self.start_button.setText("Dừng nghe" if running else "Bắt đầu nghe")
+        self.tray_toggle_action.setEnabled(True)
+        self.tray_toggle_action.setText("Dừng nghe" if running else "Bắt đầu nghe")
+        self.device_combo.setEnabled(not running)
+        self.pause_spin.setEnabled(not running)
+        self.tray.setToolTip(f"{APP_NAME} — {status}")
+
+    def _worker_finished(self) -> None:
+        self.start_button.setEnabled(True)
+        self.start_button.setText("Bắt đầu nghe")
+        self.tray_toggle_action.setEnabled(True)
+        self.tray_toggle_action.setText("Bắt đầu nghe")
+
+    def _tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.showNormal()
+            self.activateWindow()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.tray.isVisible():
+            event.ignore()
+            self.hide()
+            self.tray.showMessage(APP_NAME, "Ứng dụng tiếp tục chạy nền.")
+        else:
+            event.accept()
+
+    def shutdown(self) -> None:
+        if self.worker and self.worker.isRunning():
+            self.worker.requestInterruption()
+            self.worker.wait()
+        if self._hotkey_listener:
+            self._hotkey_listener.stop()
+        self.tray.hide()
+
+
+def main() -> int:
+    application = QApplication(sys.argv)
+    application.setApplicationName(APP_NAME)
+    application.setQuitOnLastWindowClosed(False)
+    try:
+        window = VoiceTypeWindow()
+    except Exception as error:
+        QMessageBox.critical(
+            None,
+            "Không thể khởi động VoiceType",
+            str(error),
+        )
+        return 1
+    application.aboutToQuit.connect(window.shutdown)
+    window.show()
+    return application.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
