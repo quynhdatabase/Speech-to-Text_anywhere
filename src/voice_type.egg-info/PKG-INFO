@@ -27,6 +27,8 @@ and pastes each completed sentence into the currently focused text field.
 - A sentence is inserted after 3 seconds of detected silence. The pause duration
   can be changed in the app.
 - F8 toggles listening. Close the window to keep the app in the system tray.
+- The **Luôn nổi trên cửa sổ khác** option keeps the main window above other
+  windows and remembers the choice.
 - Audio is processed locally and is not saved or sent to a server.
 
 The model is approximately 78 MB and is downloaded only after clicking

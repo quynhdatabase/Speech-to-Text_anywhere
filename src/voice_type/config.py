@@ -19,6 +19,7 @@ class AppConfig:
     pause_seconds: float = PAUSE_SECONDS
     silence_threshold: float = SILENCE_THRESHOLD
     input_device: int | None = None
+    always_on_top: bool = False
 
     @classmethod
     def load(cls) -> AppConfig:
@@ -33,11 +34,15 @@ class AppConfig:
         silence_threshold = float(data.get("silence_threshold", SILENCE_THRESHOLD))
         device = data.get("input_device")
         input_device = None if device is None else int(device)
+        always_on_top = data.get("always_on_top", False)
+        if not isinstance(always_on_top, bool):
+            raise ValueError(f"Tùy chọn luôn nổi trong cấu hình không hợp lệ: {path}")
 
         return cls(
             pause_seconds=min(max(pause_seconds, 1.0), 10.0),
             silence_threshold=min(max(silence_threshold, 50.0), 10_000.0),
             input_device=input_device,
+            always_on_top=always_on_top,
         )
 
     def save(self) -> None:

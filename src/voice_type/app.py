@@ -3,10 +3,11 @@ from __future__ import annotations
 import sys
 import threading
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
@@ -53,6 +54,10 @@ class VoiceTypeWindow(QMainWindow):
 
         self.setWindowTitle("VoiceType - Đọc tiếng Việt")
         self.setMinimumWidth(440)
+        self.setWindowFlag(
+            Qt.WindowType.WindowStaysOnTopHint,
+            self.config.always_on_top,
+        )
         self._build_ui()
         self._build_tray()
         self._refresh_devices()
@@ -91,10 +96,15 @@ class VoiceTypeWindow(QMainWindow):
         self.pause_spin.valueChanged.connect(self._pause_changed)
         form.addRow("Kết thúc câu sau im lặng:", self.pause_spin)
 
+        self.always_on_top_check = QCheckBox("Luôn nổi trên cửa sổ khác")
+        self.always_on_top_check.setChecked(self.config.always_on_top)
+        self.always_on_top_check.toggled.connect(self._always_on_top_changed)
+
         layout.addWidget(self.status_label)
         layout.addWidget(self.model_button)
         layout.addWidget(self.progress)
         layout.addLayout(form)
+        layout.addWidget(self.always_on_top_check)
         layout.addWidget(self.start_button)
         layout.addWidget(QLabel("Đang nhận dạng:"))
         layout.addWidget(self.preview_label)
@@ -153,6 +163,18 @@ class VoiceTypeWindow(QMainWindow):
 
     def _pause_changed(self, value: int) -> None:
         self.config.pause_seconds = float(value)
+        self._save_config()
+
+    def _always_on_top_changed(self, enabled: bool) -> None:
+        self.config.always_on_top = enabled
+        was_visible = self.isVisible()
+        was_minimized = self.isMinimized()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        if was_visible:
+            if was_minimized:
+                self.showMinimized()
+            else:
+                self.show()
         self._save_config()
 
     def _save_config(self) -> None:

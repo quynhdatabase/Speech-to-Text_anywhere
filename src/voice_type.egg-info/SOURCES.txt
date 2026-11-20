@@ -16,6 +16,7 @@ src/voice_type.egg-info/entry_points.txt
 src/voice_type.egg-info/requires.txt
 src/voice_type.egg-info/top_level.txt
 tests/test_audio.py
+tests/test_config.py
 tests/test_model.py
 tests/test_silence.py
 tests/test_text.py

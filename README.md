@@ -3,6 +3,21 @@
 VoiceType is a background desktop app that transcribes Vietnamese speech offline
 and pastes each completed sentence into the currently focused text field.
 
+# Run
+
+```powershell
+cd Speech-to-Text_anywhere
+python -m pip install -e .
+python .\run_voice_type.py
+```
+Chọn nguồn đầu vào.
+
+
+Ghi chú khỉ tra chấn chỉnh. Ghi chú khi chạy chương trình. 
+Trước khi chị chương trình sẽ đào loát mua đồ để nhận diện tiếng nói. 
+Do đó nếu không tìm thấy mộ đồ tiếng nói nó sẽ đổ lỗi. 
+Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng nói vào trong thư mục tin từ nộ. 
+
 ## Features
 
 - Windows and macOS desktop UI with a system-tray menu.
@@ -13,6 +28,8 @@ and pastes each completed sentence into the currently focused text field.
 - A sentence is inserted after 3 seconds of detected silence. The pause duration
   can be changed in the app.
 - F8 toggles listening. Close the window to keep the app in the system tray.
+- The **Luôn nổi trên cửa sổ khác** option keeps the main window above other
+  windows and remembers the choice.
 - Audio is processed locally and is not saved or sent to a server.
 
 The model is approximately 78 MB and is downloaded only after clicking
