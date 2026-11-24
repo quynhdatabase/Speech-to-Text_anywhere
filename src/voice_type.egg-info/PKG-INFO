@@ -11,17 +11,36 @@ Requires-Dist: pyperclip<2,>=1.9
 Requires-Dist: pynput<2,>=1.7.7
 Requires-Dist: sounddevice<1,>=0.5
 Requires-Dist: vosk<1,>=0.3.45
+Requires-Dist: faster-whisper<2,>=1.1
+Requires-Dist: huggingface-hub<1,>=0.26
 
 # VoiceType
 
 VoiceType is a background desktop app that transcribes Vietnamese speech offline
 and pastes each completed sentence into the currently focused text field.
 
+# Run
+
+```powershell
+cd Speech-to-Text_anywhere
+python -m pip install -e .
+python .\run_voice_type.py
+```
+Chọn nguồn đầu vào.
+
+
+Ghi chú khỉ tra chấn chỉnh. Ghi chú khi chạy chương trình. 
+Trước khi chị chương trình sẽ đào loát mua đồ để nhận diện tiếng nói. 
+Do đó nếu không tìm thấy mộ đồ tiếng nói nó sẽ đổ lỗi. 
+Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng nói vào trong thư mục tin từ nộ. 
+
 ## Features
 
 - Windows and macOS desktop UI with a system-tray menu.
 - Streaming Vietnamese speech recognition using the Vosk `vosk-model-vn-0.4`
   model (Apache-2.0).
+- Optional Faster-Whisper `small` recognition for higher accuracy. The default
+  mode remains Vosk; Faster-Whisper runs on CPU with 8-bit quantization.
 - Captures at the selected microphone's default sample rate and resamples to the
   16 kHz rate required by the speech model.
 - A sentence is inserted after 3 seconds of detected silence. The pause duration

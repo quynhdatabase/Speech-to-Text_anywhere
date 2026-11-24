@@ -101,3 +101,31 @@ def test_worker_prefers_final_text_over_partial_text():
     worker._finish_sentence(FinalRecognizer(), [], "xin chao")
 
     assert sentences == ["Xin chao."]
+
+
+def test_worker_formats_faster_whisper_result():
+    class FakeWhisperSegment:
+        def __init__(self, text):
+            self.text = text
+
+    class FakeWhisperModel:
+        def transcribe(self, audio, **kwargs):
+            assert kwargs["language"] == "vi"
+            return [FakeWhisperSegment("xin chao")], None
+
+    worker = TranscriptionWorker(
+        model_path="unused",
+        input_device=None,
+        pause_seconds=3,
+        silence_threshold=500,
+        engine="faster-whisper",
+    )
+    sentences = []
+    worker.sentence_ready.connect(sentences.append)
+
+    worker._finish_whisper_sentence(
+        FakeWhisperModel(),
+        bytearray(np.zeros(32_000, dtype=np.int16).tobytes()),
+    )
+
+    assert sentences == ["Xin chao."]

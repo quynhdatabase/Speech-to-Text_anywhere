@@ -9,7 +9,13 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from .config import MODEL_NAME, MODEL_URL, model_directory
+from .config import (
+    FASTER_WHISPER_MODEL_NAME,
+    MODEL_NAME,
+    MODEL_URL,
+    faster_whisper_model_directory,
+    model_directory,
+)
 
 ProgressCallback = Callable[[int, int | None], None]
 
@@ -25,6 +31,14 @@ def is_model_installed(path: Path | None = None) -> bool:
         (directory / "am" / "final.mdl").is_file()
         and (directory / "conf" / "model.conf").is_file()
         and has_graph
+    )
+
+
+def is_faster_whisper_installed(path: Path | None = None) -> bool:
+    directory = path or faster_whisper_model_directory()
+    return (
+        (directory / "model.bin").is_file()
+        and (directory / "config.json").is_file()
     )
 
 
@@ -104,3 +118,31 @@ def download_model(progress: ProgressCallback | None = None) -> Path:
         return destination
     finally:
         archive_path.unlink(missing_ok=True)
+
+
+def download_faster_whisper_model(progress: ProgressCallback | None = None) -> Path:
+    destination = faster_whisper_model_directory()
+    if is_faster_whisper_installed(destination):
+        return destination
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from huggingface_hub import snapshot_download
+
+        if progress:
+            progress(0, None)
+        snapshot_download(
+            repo_id=FASTER_WHISPER_MODEL_NAME,
+            local_dir=str(destination),
+            local_dir_use_symlinks=False,
+        )
+    except ImportError as error:
+        raise RuntimeError(
+            "Thiếu thư viện huggingface_hub để tải Faster-Whisper."
+        ) from error
+
+    if not is_faster_whisper_installed(destination):
+        raise ValueError("Gói tải về không chứa Faster-Whisper small hợp lệ.")
+    if progress:
+        progress(1, 1)
+    return destination

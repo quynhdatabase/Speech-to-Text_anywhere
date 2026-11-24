@@ -10,6 +10,8 @@ cd Speech-to-Text_anywhere
 python -m pip install -e .
 python .\run_voice_type.py
 ```
+
+On Windows, you can also double-click `run.bat` to start the desktop app.
 Chọn nguồn đầu vào.
 
 
@@ -23,6 +25,8 @@ Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng
 - Windows and macOS desktop UI with a system-tray menu.
 - Streaming Vietnamese speech recognition using the Vosk `vosk-model-vn-0.4`
   model (Apache-2.0).
+- Optional Faster-Whisper `small` recognition for higher accuracy. The default
+  mode remains Vosk; Faster-Whisper runs on CPU with 8-bit quantization.
 - Captures at the selected microphone's default sample rate and resamples to the
   16 kHz rate required by the speech model.
 - A sentence is inserted after 3 seconds of detected silence. The pause duration

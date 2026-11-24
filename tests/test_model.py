@@ -52,6 +52,15 @@ def test_model_rejects_incomplete_split_graph_format(tmp_path: Path):
     assert not is_model_installed(tmp_path)
 
 
+def test_faster_whisper_is_installed_only_with_required_files(tmp_path: Path):
+    from voice_type.model import is_faster_whisper_installed
+
+    assert not is_faster_whisper_installed(tmp_path)
+    (tmp_path / "model.bin").touch()
+    (tmp_path / "config.json").touch()
+    assert is_faster_whisper_installed(tmp_path)
+
+
 def test_downloader_installs_official_vietnamese_archive_layout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
