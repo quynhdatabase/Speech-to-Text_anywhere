@@ -5,13 +5,14 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QIcon
+from PySide6.QtGui import QAction, QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
+    QKeySequenceEdit,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -35,6 +36,7 @@ from .config import (
     model_directory,
 )
 from .compute import list_compute_options
+from .hotkey import DEFAULT_HOTKEY, to_pynput_hotkey
 from .inserter import TextInserter
 from .model import (
     download_faster_whisper_model,
@@ -107,7 +109,7 @@ class VoiceTypeWindow(QMainWindow):
         self._build_tray()
         self._refresh_devices()
         self._update_model_state()
-        self._start_hotkey_listener()
+        self._apply_hotkey()
 
     def _build_ui(self) -> None:
         container = QWidget(self)
@@ -169,6 +171,26 @@ class VoiceTypeWindow(QMainWindow):
         self.pause_spin.valueChanged.connect(self._pause_changed)
         form.addRow("Kết thúc câu sau im lặng:", self.pause_spin)
 
+        self.hotkey_check = QCheckBox("Bật")
+        self.hotkey_check.setChecked(self.config.hotkey_enabled)
+        self.hotkey_check.toggled.connect(self._hotkey_enabled_changed)
+        self.hotkey_edit = QKeySequenceEdit(QKeySequence(self.config.hotkey))
+        self.hotkey_edit.setMaximumSequenceLength(1)
+        self.hotkey_edit.setToolTip(
+            "Bấm vào đây rồi nhấn phím hoặc tổ hợp phím mới, ví dụ Ctrl+Alt+Space."
+        )
+        self.hotkey_edit.editingFinished.connect(self._hotkey_edited)
+        self.hotkey_reset_button = QPushButton(f"Mặc định ({DEFAULT_HOTKEY})")
+        self.hotkey_reset_button.clicked.connect(self._reset_hotkey)
+        hotkey_row = QHBoxLayout()
+        hotkey_row.setContentsMargins(0, 0, 0, 0)
+        hotkey_row.addWidget(self.hotkey_check)
+        hotkey_row.addWidget(self.hotkey_edit, 1)
+        hotkey_row.addWidget(self.hotkey_reset_button)
+        hotkey_widget = QWidget()
+        hotkey_widget.setLayout(hotkey_row)
+        form.addRow("Phím tắt bật/tắt nghe:", hotkey_widget)
+
         self.always_on_top_check = QCheckBox("Luôn nổi trên cửa sổ khác")
         self.always_on_top_check.setChecked(self.config.always_on_top)
         self.always_on_top_check.toggled.connect(self._always_on_top_changed)
@@ -186,7 +208,8 @@ class VoiceTypeWindow(QMainWindow):
         layout.addWidget(self.start_button)
         layout.addWidget(QLabel("Đang nhận dạng:"))
         layout.addWidget(self.preview_label)
-        layout.addWidget(QLabel("Phím tắt toàn cục: F8 bật/tắt nghe"))
+        self.hotkey_label = QLabel()
+        layout.addWidget(self.hotkey_label)
         self.setCentralWidget(container)
 
     def _build_tray(self) -> None:
@@ -209,14 +232,69 @@ class VoiceTypeWindow(QMainWindow):
         self.tray.activated.connect(self._tray_activated)
         self.tray.show()
 
-    def _start_hotkey_listener(self) -> None:
+    def _stop_hotkey_listener(self) -> None:
+        if self._hotkey_listener:
+            self._hotkey_listener.stop()
+            self._hotkey_listener = None
+
+    def _apply_hotkey(self) -> None:
+        """(Re)start the global hotkey listener from the current settings."""
+        self._stop_hotkey_listener()
+        enabled = self.config.hotkey_enabled
+        self.hotkey_edit.setEnabled(enabled)
+        self.hotkey_reset_button.setEnabled(enabled)
+        hotkey_text = QKeySequence(self.config.hotkey).toString(
+            QKeySequence.SequenceFormat.NativeText
+        )
+        if not enabled:
+            self.hotkey_label.setText("Phím tắt toàn cục đang tắt.")
+            return
         try:
             self._hotkey_listener = keyboard.GlobalHotKeys(
-                {"<f8>": lambda: self.signals.hotkey_pressed.emit()}
+                {
+                    to_pynput_hotkey(self.config.hotkey): (
+                        lambda: self.signals.hotkey_pressed.emit()
+                    )
+                }
             )
             self._hotkey_listener.start()
-        except (OSError, RuntimeError) as error:
-            self.status_label.setText(f"Không thể bật phím tắt F8: {error}")
+        except (OSError, RuntimeError, ValueError) as error:
+            self._hotkey_listener = None
+            self.hotkey_label.setText(f"Không thể bật phím tắt {hotkey_text}.")
+            self.status_label.setText(f"Không thể bật phím tắt {hotkey_text}: {error}")
+            return
+        self.hotkey_label.setText(
+            f"Phím tắt toàn cục: {hotkey_text} bật/tắt nghe"
+        )
+
+    def _hotkey_enabled_changed(self, enabled: bool) -> None:
+        self.config.hotkey_enabled = enabled
+        self._save_config()
+        self._apply_hotkey()
+
+    def _hotkey_edited(self) -> None:
+        sequence = self.hotkey_edit.keySequence().toString(
+            QKeySequence.SequenceFormat.PortableText
+        )
+        if not sequence or sequence == self.config.hotkey:
+            self.hotkey_edit.setKeySequence(QKeySequence(self.config.hotkey))
+            return
+        try:
+            to_pynput_hotkey(sequence)
+        except ValueError as error:
+            self.hotkey_edit.setKeySequence(QKeySequence(self.config.hotkey))
+            QMessageBox.warning(self, "Phím tắt không dùng được", str(error))
+            return
+        self._set_hotkey(sequence)
+
+    def _reset_hotkey(self) -> None:
+        self.hotkey_edit.setKeySequence(QKeySequence(DEFAULT_HOTKEY))
+        self._set_hotkey(DEFAULT_HOTKEY)
+
+    def _set_hotkey(self, sequence: str) -> None:
+        self.config.hotkey = sequence
+        self._save_config()
+        self._apply_hotkey()
 
     def _refresh_devices(self) -> None:
         selected_device = self.config.input_device
@@ -445,8 +523,7 @@ class VoiceTypeWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption()
             self.worker.wait()
-        if self._hotkey_listener:
-            self._hotkey_listener.stop()
+        self._stop_hotkey_listener()
         self.tray.hide()
 
 

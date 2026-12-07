@@ -22,7 +22,7 @@ Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng
 
 ## Features
 
-- Windows and macOS desktop UI with a system-tray menu.
+- Windows, macOS and Linux desktop UI with a system-tray menu.
 - Streaming Vietnamese speech recognition using the Vosk `vosk-model-vn-0.4`
   model (Apache-2.0).
 - Optional Faster-Whisper `small` recognition for higher accuracy. The default
@@ -37,7 +37,13 @@ Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng
   16 kHz rate required by the speech model.
 - A sentence is inserted after 3 seconds of detected silence. The pause duration
   can be changed in the app.
-- F8 toggles listening. Close the window to keep the app in the system tray.
+- A global hotkey (F8 by default) toggles listening from any app. In
+  **Phím tắt bật/tắt nghe**, untick **Bật** to turn it off, or click the box and
+  press a new key or combination (for example Ctrl+Alt+Space). F1–F24, Insert,
+  Pause, Scroll Lock and Print Screen work alone; other keys need Ctrl, Alt or
+  Win so typing them does not toggle listening. The change applies at once and
+  is remembered.
+- Close the window to keep the app in the system tray.
 - The **Luôn nổi trên cửa sổ khác** option keeps the main window above other
   windows and remembers the choice.
 - The **Hiện câu đã nhận dạng ở khay hệ thống** option (on by default) shows
@@ -85,9 +91,36 @@ recognized sentence.
 
 Allow microphone access when prompted. macOS may also require granting
 **Accessibility** and **Input Monitoring** to the terminal or packaged app for
-F8 and paste simulation to work. The app reports an insertion error if the
+the global hotkey and paste simulation to work. The app reports an insertion error if the
 paste operation is denied. No text can be inserted into secure fields or apps
 that block simulated input.
+
+## Linux (Ubuntu 22.04)
+
+The Linux build lives in `release/linux/`. Copy the whole folder (the
+`VoiceType` program and its `_internal/` folder) and run:
+
+```sh
+./VoiceType
+```
+
+It runs on Ubuntu 22.04 and newer. Requirements on the user's machine:
+
+- Log in with an **Ubuntu on Xorg** session (choose it on the login screen).
+  Under Wayland the global hotkey and the paste simulation do not reach other
+  applications.
+- Install a clipboard tool for pasting text: `sudo apt install xclip`.
+- The tray icon needs the AppIndicator extension, which Ubuntu enables by
+  default.
+- GPU mode needs the NVIDIA driver plus CUDA 12 cuBLAS and cuDNN 9 libraries;
+  otherwise the app runs on the CPU.
+
+To rebuild it, run on Ubuntu 22.04 (a real machine or WSL):
+
+```sh
+sudo apt install python3-venv libportaudio2 libxcb-cursor0
+bash build_linux.sh
+```
 
 ## Development
 

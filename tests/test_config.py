@@ -107,3 +107,17 @@ def test_compute_device_is_saved_and_invalid_value_falls_back(tmp_path, monkeypa
     assert AppConfig.load().compute_device == "cuda:0"
     (tmp_path / "settings.json").write_text('{"compute_device": "tpu"}', encoding="utf-8")
     assert AppConfig.load().compute_device == "auto"
+
+
+def test_hotkey_settings_are_saved_and_bad_hotkey_falls_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+    loaded = AppConfig.load()
+    assert (loaded.hotkey_enabled, loaded.hotkey) == (True, "F8")
+    AppConfig(hotkey_enabled=False, hotkey="Ctrl+Alt+Space").save()
+    loaded = AppConfig.load()
+    assert (loaded.hotkey_enabled, loaded.hotkey) == (False, "Ctrl+Alt+Space")
+    (tmp_path / "settings.json").write_text('{"hotkey": "A"}', encoding="utf-8")
+    assert AppConfig.load().hotkey == "F8"

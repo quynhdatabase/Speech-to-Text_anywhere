@@ -7,6 +7,7 @@ from pathlib import Path
 from platformdirs import user_config_path, user_data_path
 
 from .compute import COMPUTE_AUTO, is_valid_compute_choice
+from .hotkey import DEFAULT_HOTKEY, to_pynput_hotkey
 
 APP_NAME = "VoiceType"
 MODEL_NAME = "vosk-model-vn-0.4"
@@ -74,6 +75,9 @@ class AppConfig:
     show_recognized_in_tray: bool = True
     # "auto", "cpu" or "cuda:<index>"; only Whisper models can use a GPU.
     compute_device: str = COMPUTE_AUTO
+    hotkey_enabled: bool = True
+    # Qt portable text, e.g. "F8" or "Ctrl+Alt+Space".
+    hotkey: str = DEFAULT_HOTKEY
 
     @classmethod
     def load(cls) -> AppConfig:
@@ -102,6 +106,14 @@ class AppConfig:
         compute_device = data.get("compute_device", COMPUTE_AUTO)
         if not is_valid_compute_choice(compute_device):
             compute_device = COMPUTE_AUTO
+        hotkey_enabled = data.get("hotkey_enabled", True)
+        if not isinstance(hotkey_enabled, bool):
+            raise ValueError(f"Tùy chọn bật phím tắt không hợp lệ: {path}")
+        hotkey = data.get("hotkey", DEFAULT_HOTKEY)
+        try:
+            to_pynput_hotkey(hotkey if isinstance(hotkey, str) else "")
+        except ValueError:
+            hotkey = DEFAULT_HOTKEY
 
         return cls(
             pause_seconds=min(max(pause_seconds, 1.0), 10.0),
@@ -111,6 +123,8 @@ class AppConfig:
             model_engine=model_engine,
             show_recognized_in_tray=show_recognized_in_tray,
             compute_device=compute_device,
+            hotkey_enabled=hotkey_enabled,
+            hotkey=hotkey,
         )
 
     def save(self) -> None:
