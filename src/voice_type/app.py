@@ -27,8 +27,10 @@ import sounddevice as sd
 
 from .config import (
     APP_NAME,
+    WHISPER_MODELS,
     AppConfig,
     faster_whisper_model_directory,
+    is_whisper_engine,
     model_directory,
 )
 from .inserter import TextInserter
@@ -39,6 +41,24 @@ from .model import (
     is_model_installed,
 )
 from .worker import TranscriptionWorker
+
+
+def engine_label(engine: str) -> str:
+    if is_whisper_engine(engine):
+        return WHISPER_MODELS[engine].label
+    return "Vosk tiếng Việt"
+
+
+def is_engine_installed(engine: str) -> bool:
+    if is_whisper_engine(engine):
+        return is_faster_whisper_installed(engine=engine)
+    return is_model_installed()
+
+
+def engine_model_path(engine: str):
+    if is_whisper_engine(engine):
+        return faster_whisper_model_directory(engine)
+    return model_directory()
 
 
 class AppSignals(QObject):
@@ -91,6 +111,14 @@ class VoiceTypeWindow(QMainWindow):
         self.model_combo = QComboBox()
         self.model_combo.addItem("Vosk tiếng Việt — nhanh, nhẹ", "vosk")
         self.model_combo.addItem("Faster-Whisper small — chính xác hơn", "faster-whisper")
+        self.model_combo.addItem(
+            "PhoWhisper small — tối ưu cho tiếng Việt",
+            "phowhisper-small",
+        )
+        self.model_combo.addItem(
+            "PhoWhisper medium — chính xác nhất, chậm hơn",
+            "phowhisper-medium",
+        )
         selected_model_index = self.model_combo.findData(self.config.model_engine)
         self.model_combo.setCurrentIndex(max(selected_model_index, 0))
         self.model_combo.currentIndexChanged.connect(self._model_changed)
@@ -212,21 +240,16 @@ class VoiceTypeWindow(QMainWindow):
 
     def _update_model_state(self) -> None:
         engine = self.config.model_engine
-        installed = (
-            is_faster_whisper_installed()
-            if engine == "faster-whisper"
-            else is_model_installed()
-        )
+        installed = is_engine_installed(engine)
         self.model_button.setVisible(not installed)
-        self.model_button.setText(
-            "Tải Faster-Whisper small"
-            if engine == "faster-whisper"
-            else "Tải mô hình tiếng Việt (78 MB)"
-        )
+        if is_whisper_engine(engine):
+            spec = WHISPER_MODELS[engine]
+            self.model_button.setText(f"Tải {spec.label} ({spec.size_label})")
+        else:
+            self.model_button.setText("Tải mô hình tiếng Việt (78 MB)")
         self.start_button.setEnabled(installed)
         if installed:
-            name = "Faster-Whisper small" if engine == "faster-whisper" else "Vosk tiếng Việt"
-            self.status_label.setText(f"{name} đã sẵn sàng.")
+            self.status_label.setText(f"{engine_label(engine)} đã sẵn sàng.")
         else:
             self.status_label.setText("Cần tải mô hình để bắt đầu nhận dạng offline.")
 
@@ -238,16 +261,17 @@ class VoiceTypeWindow(QMainWindow):
         self.progress.setRange(0, 0)
         self.progress.setVisible(True)
         engine = self.config.model_engine
-        model_name = "Faster-Whisper small" if engine == "faster-whisper" else "tiếng Việt"
-        self.status_label.setText(f"Đang tải mô hình {model_name}…")
+        self.status_label.setText(f"Đang tải mô hình {engine_label(engine)}…")
+        # Switching models mid-download would mislabel the result.
+        self.model_combo.setEnabled(False)
 
         def report_progress(downloaded: int, total: int | None) -> None:
             self.signals.model_progress.emit(downloaded, total or 0)
 
         def run_download() -> None:
             try:
-                if engine == "faster-whisper":
-                    path = download_faster_whisper_model(report_progress)
+                if is_whisper_engine(engine):
+                    path = download_faster_whisper_model(report_progress, engine)
                 else:
                     path = download_model(report_progress)
             except Exception as error:
@@ -268,19 +292,22 @@ class VoiceTypeWindow(QMainWindow):
         self._downloading_model = False
         self.progress.setVisible(False)
         self.model_button.setEnabled(True)
+        self.model_combo.setEnabled(True)
         self._update_model_state()
-        name = "Faster-Whisper small" if self.config.model_engine == "faster-whisper" else "Vosk tiếng Việt"
+        name = engine_label(self.config.model_engine)
         self.tray.showMessage(APP_NAME, f"Đã cài mô hình {name} offline.")
 
     def _model_download_failed(self, error: str) -> None:
         self._downloading_model = False
         self.progress.setVisible(False)
         self.model_button.setEnabled(True)
+        self.model_combo.setEnabled(True)
         self.status_label.setText("Không tải được mô hình.")
         QMessageBox.critical(
             self,
             "Lỗi tải mô hình",
-            f"Không thể tải/cài mô hình tiếng Việt:\n{error}",
+            f"Không thể tải/cài mô hình "
+            f"{engine_label(self.config.model_engine)}:\n{error}",
         )
 
     def toggle_listening(self) -> None:
@@ -292,12 +319,7 @@ class VoiceTypeWindow(QMainWindow):
             return
 
         engine = self.config.model_engine
-        installed = (
-            is_faster_whisper_installed()
-            if engine == "faster-whisper"
-            else is_model_installed()
-        )
-        if not installed:
+        if not is_engine_installed(engine):
             QMessageBox.information(
                 self,
                 "Chưa có mô hình",
@@ -306,11 +328,7 @@ class VoiceTypeWindow(QMainWindow):
             return
 
         device = self.device_combo.currentData()
-        model_path = (
-            faster_whisper_model_directory()
-            if engine == "faster-whisper"
-            else model_directory()
-        )
+        model_path = engine_model_path(engine)
         self.worker = TranscriptionWorker(
             str(model_path),
             device,
@@ -344,11 +362,7 @@ class VoiceTypeWindow(QMainWindow):
 
     def _status_changed(self, status: str) -> None:
         self.status_label.setText(status)
-        running = status == "Đang nạp mô hình tiếng Việt…" or status.startswith(
-            "Đang nghe tiếng Việt"
-        ) or status.startswith("Đang nạp Faster-Whisper") or status.startswith(
-            "Đang nghe Faster-Whisper"
-        )
+        running = status.startswith(("Đang nạp", "Đang nghe"))
         self.start_button.setEnabled(True)
         self.start_button.setText("Dừng nghe" if running else "Bắt đầu nghe")
         self.tray_toggle_action.setEnabled(True)

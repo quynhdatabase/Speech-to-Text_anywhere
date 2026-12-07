@@ -26,7 +26,13 @@ Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng
 - Streaming Vietnamese speech recognition using the Vosk `vosk-model-vn-0.4`
   model (Apache-2.0).
 - Optional Faster-Whisper `small` recognition for higher accuracy. The default
-  mode remains Vosk; Faster-Whisper runs on CPU with 8-bit quantization.
+  mode remains Vosk; Whisper models run on CPU with 8-bit quantization.
+- Optional [PhoWhisper](https://github.com/VinAIResearch/PhoWhisper) `small`
+  (~480 MB) and `medium` (~1.5 GB) models from VinAI (BSD-3-Clause), fine-tuned
+  for Vietnamese and usually the most accurate choice. VinAI publishes PyTorch
+  weights only, so the app downloads community CTranslate2 conversions
+  (`mad1999/pho-whisper-small-ct2`, `mad1999/pho-whisper-medium-ct2`) pinned to
+  a fixed commit. Medium is about three times slower than small on CPU.
 - Captures at the selected microphone's default sample rate and resamples to the
   16 kHz rate required by the speech model.
 - A sentence is inserted after 3 seconds of detected silence. The pause duration

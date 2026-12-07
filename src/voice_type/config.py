@@ -9,11 +9,57 @@ from platformdirs import user_config_path, user_data_path
 APP_NAME = "VoiceType"
 MODEL_NAME = "vosk-model-vn-0.4"
 MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
-FASTER_WHISPER_MODEL_NAME = "Systran/faster-whisper-small"
-FASTER_WHISPER_MODEL_ID = "small"
 SAMPLE_RATE = 16_000
 PAUSE_SECONDS = 3.0
 SILENCE_THRESHOLD = 550.0
+
+
+VOSK_ENGINE = "vosk"
+
+
+@dataclass(frozen=True)
+class WhisperModelSpec:
+    """A CTranslate2 Whisper model that faster-whisper can load."""
+
+    label: str
+    repo_id: str
+    # Pinned commit, so a third-party repository cannot change silently.
+    revision: str
+    directory_name: str
+    size_label: str
+
+
+WHISPER_MODELS: dict[str, WhisperModelSpec] = {
+    "faster-whisper": WhisperModelSpec(
+        label="Faster-Whisper small",
+        repo_id="Systran/faster-whisper-small",
+        revision="536b0662742c02347bc0e980a01041f333bce120",
+        directory_name="faster-whisper-small",
+        size_label="480 MB",
+    ),
+    # PhoWhisper (VinAI, BSD-3-Clause) is Whisper fine-tuned on Vietnamese.
+    # VinAI publishes PyTorch weights only; these are community conversions
+    # to CTranslate2.
+    "phowhisper-small": WhisperModelSpec(
+        label="PhoWhisper small",
+        repo_id="mad1999/pho-whisper-small-ct2",
+        revision="9b086d1fca43d39efa2fde11f75b3968151d7d09",
+        directory_name="phowhisper-small",
+        size_label="480 MB",
+    ),
+    "phowhisper-medium": WhisperModelSpec(
+        label="PhoWhisper medium",
+        repo_id="mad1999/pho-whisper-medium-ct2",
+        revision="9521a9d19f5481bd886e61539c60f6505e46c1de",
+        directory_name="phowhisper-medium",
+        size_label="1,5 GB",
+    ),
+}
+MODEL_ENGINES = (VOSK_ENGINE, *WHISPER_MODELS)
+
+
+def is_whisper_engine(engine: str) -> bool:
+    return engine in WHISPER_MODELS
 
 
 @dataclass
@@ -41,8 +87,8 @@ class AppConfig:
         if not isinstance(always_on_top, bool):
             raise ValueError(f"Tùy chọn luôn nổi trong cấu hình không hợp lệ: {path}")
         model_engine = data.get("model_engine", "vosk")
-        if model_engine not in ("vosk", "faster-whisper"):
-            model_engine = "vosk"
+        if model_engine not in MODEL_ENGINES:
+            model_engine = VOSK_ENGINE
 
         return cls(
             pause_seconds=min(max(pause_seconds, 1.0), 10.0),
@@ -65,5 +111,6 @@ def model_directory() -> Path:
     return user_data_path(APP_NAME, appauthor=False) / "models" / MODEL_NAME
 
 
-def faster_whisper_model_directory() -> Path:
-    return user_data_path(APP_NAME, appauthor=False) / "models" / "faster-whisper-small"
+def faster_whisper_model_directory(engine: str = "faster-whisper") -> Path:
+    spec = WHISPER_MODELS[engine]
+    return user_data_path(APP_NAME, appauthor=False) / "models" / spec.directory_name

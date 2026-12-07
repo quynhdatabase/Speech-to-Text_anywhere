@@ -10,9 +10,9 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from .config import (
-    FASTER_WHISPER_MODEL_NAME,
     MODEL_NAME,
     MODEL_URL,
+    WHISPER_MODELS,
     faster_whisper_model_directory,
     model_directory,
 )
@@ -34,11 +34,16 @@ def is_model_installed(path: Path | None = None) -> bool:
     )
 
 
-def is_faster_whisper_installed(path: Path | None = None) -> bool:
-    directory = path or faster_whisper_model_directory()
+def is_faster_whisper_installed(
+    path: Path | None = None,
+    engine: str = "faster-whisper",
+) -> bool:
+    directory = path or faster_whisper_model_directory(engine)
     return (
         (directory / "model.bin").is_file()
         and (directory / "config.json").is_file()
+        # Without tokenizer.json, faster-whisper fetches a tokenizer online.
+        and (directory / "tokenizer.json").is_file()
     )
 
 
@@ -120,8 +125,12 @@ def download_model(progress: ProgressCallback | None = None) -> Path:
         archive_path.unlink(missing_ok=True)
 
 
-def download_faster_whisper_model(progress: ProgressCallback | None = None) -> Path:
-    destination = faster_whisper_model_directory()
+def download_faster_whisper_model(
+    progress: ProgressCallback | None = None,
+    engine: str = "faster-whisper",
+) -> Path:
+    spec = WHISPER_MODELS[engine]
+    destination = faster_whisper_model_directory(engine)
     if is_faster_whisper_installed(destination):
         return destination
 
@@ -132,17 +141,18 @@ def download_faster_whisper_model(progress: ProgressCallback | None = None) -> P
         if progress:
             progress(0, None)
         snapshot_download(
-            repo_id=FASTER_WHISPER_MODEL_NAME,
+            repo_id=spec.repo_id,
+            revision=spec.revision,
             local_dir=str(destination),
-            local_dir_use_symlinks=False,
+            allow_patterns=["model.bin", "*.json", "*.txt"],
         )
     except ImportError as error:
         raise RuntimeError(
-            "Thiếu thư viện huggingface_hub để tải Faster-Whisper."
+            f"Thiếu thư viện huggingface_hub để tải {spec.label}."
         ) from error
 
     if not is_faster_whisper_installed(destination):
-        raise ValueError("Gói tải về không chứa Faster-Whisper small hợp lệ.")
+        raise ValueError(f"Gói tải về không chứa {spec.label} hợp lệ.")
     if progress:
         progress(1, 1)
     return destination

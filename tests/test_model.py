@@ -58,7 +58,42 @@ def test_faster_whisper_is_installed_only_with_required_files(tmp_path: Path):
     assert not is_faster_whisper_installed(tmp_path)
     (tmp_path / "model.bin").touch()
     (tmp_path / "config.json").touch()
+    assert not is_faster_whisper_installed(tmp_path)
+    (tmp_path / "tokenizer.json").touch()
     assert is_faster_whisper_installed(tmp_path)
+
+
+@pytest.mark.parametrize("engine", ["phowhisper-small", "phowhisper-medium"])
+def test_phowhisper_download_uses_pinned_repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    engine: str,
+):
+    import huggingface_hub
+
+    import voice_type.model as model_module
+    from voice_type.config import WHISPER_MODELS
+
+    calls = []
+
+    def fake_snapshot_download(**kwargs):
+        calls.append(kwargs)
+        target = Path(kwargs["local_dir"])
+        for name in ("model.bin", "config.json", "tokenizer.json"):
+            (target / name).touch()
+
+    monkeypatch.setattr(
+        model_module,
+        "faster_whisper_model_directory",
+        lambda engine: tmp_path / engine,
+    )
+    (tmp_path / engine).mkdir()
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+
+    assert model_module.download_faster_whisper_model(engine=engine) == tmp_path / engine
+    spec = WHISPER_MODELS[engine]
+    assert calls[0]["repo_id"] == spec.repo_id
+    assert calls[0]["revision"] == spec.revision
 
 
 def test_downloader_installs_official_vietnamese_archive_layout(

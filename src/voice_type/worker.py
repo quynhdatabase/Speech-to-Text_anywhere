@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import queue
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 import sounddevice as sd
 from PySide6.QtCore import QThread, Signal
 from vosk import KaldiRecognizer, Model
 
-from .config import SAMPLE_RATE
+from .config import SAMPLE_RATE, WHISPER_MODELS, is_whisper_engine
 from .audio import StreamingResampler
 from .silence import SilenceGate
 from .text import format_sentence, join_segments
@@ -100,6 +101,11 @@ class TranscriptionWorker(QThread):
             self.sentence_ready.emit(sentence)
         self.preview_changed.emit("")
 
+    def _report_transcription_error(self, future: Future) -> None:
+        error = future.exception()
+        if error is not None:
+            self.error_occurred.emit(f"Lỗi nhận dạng: {error}")
+
     def run(self) -> None:
         stream = None
         error_message: str | None = None
@@ -114,17 +120,23 @@ class TranscriptionWorker(QThread):
                 self.silence_threshold,
             )
 
-            stream = sd.RawInputStream(
-                samplerate=input_sample_rate,
-                blocksize=max(1, round(input_sample_rate * BLOCK_DURATION_SECONDS)),
-                dtype="int16",
-                channels=1,
-                device=self.input_device,
-                callback=self._audio_callback,
-            )
-            stream.start()
-            if self.engine == "faster-whisper":
-                self.status_changed.emit("Đang nạp Faster-Whisper small…")
+            def open_stream():
+                # Open the microphone only after the model is loaded, so audio
+                # does not pile up in the bounded queue while loading.
+                opened = sd.RawInputStream(
+                    samplerate=input_sample_rate,
+                    blocksize=max(1, round(input_sample_rate * BLOCK_DURATION_SECONDS)),
+                    dtype="int16",
+                    channels=1,
+                    device=self.input_device,
+                    callback=self._audio_callback,
+                )
+                opened.start()
+                return opened
+
+            if is_whisper_engine(self.engine):
+                whisper_label = WHISPER_MODELS[self.engine].label
+                self.status_changed.emit(f"Đang nạp {whisper_label}…")
                 try:
                     from faster_whisper import WhisperModel
                 except ImportError as error:
@@ -137,11 +149,23 @@ class TranscriptionWorker(QThread):
                     device="cpu",
                     compute_type="int8",
                 )
-                self.status_changed.emit(
-                    f"Đang nghe Faster-Whisper "
-                    f"({input_sample_rate:,} Hz → {SAMPLE_RATE:,} Hz)"
-                )
                 recorded_audio = bytearray()
+                # One background thread transcribes sentences in order, so this
+                # loop keeps draining the microphone queue while Whisper runs.
+                transcriber = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="voice-type-whisper",
+                )
+
+                def submit_sentence() -> None:
+                    audio = bytearray(recorded_audio)
+                    recorded_audio.clear()
+                    future = transcriber.submit(
+                        self._finish_whisper_sentence,
+                        whisper_model,
+                        audio,
+                    )
+                    future.add_done_callback(self._report_transcription_error)
 
                 def process_whisper_audio(audio: bytes) -> None:
                     samples = np.frombuffer(audio, dtype=np.int16)
@@ -156,38 +180,47 @@ class TranscriptionWorker(QThread):
                         and len(recorded_audio) >= SAMPLE_RATE
                     ):
                         self.preview_changed.emit("Đang nhận dạng…")
-                        self._finish_whisper_sentence(
-                            whisper_model,
-                            recorded_audio,
-                        )
+                        submit_sentence()
                         silence_gate.reset()
 
-                while not self.isInterruptionRequested():
-                    try:
-                        audio = self._audio_queue.get(timeout=0.1)
-                    except queue.Empty:
-                        continue
-                    process_whisper_audio(audio)
-                    if self._overflowed:
-                        raise RuntimeError(
-                            "Âm thanh đầu vào vượt quá khả năng xử lý."
-                        )
-
-                if stream.active:
-                    stream.stop()
-                while True:
-                    try:
-                        process_whisper_audio(self._audio_queue.get_nowait())
-                    except queue.Empty:
-                        break
-                remaining_audio = resampler.flush()
-                if remaining_audio:
-                    recorded_audio.extend(remaining_audio)
-                if len(recorded_audio) >= SAMPLE_RATE:
-                    self._finish_whisper_sentence(
-                        whisper_model,
-                        recorded_audio,
+                try:
+                    stream = open_stream()
+                    self.status_changed.emit(
+                        f"Đang nghe {whisper_label} "
+                        f"({input_sample_rate:,} Hz → {SAMPLE_RATE:,} Hz)"
                     )
+                    while not self.isInterruptionRequested():
+                        try:
+                            audio = self._audio_queue.get(timeout=0.1)
+                        except queue.Empty:
+                            continue
+                        process_whisper_audio(audio)
+                        if self._overflowed:
+                            raise RuntimeError(
+                                "Âm thanh đầu vào vượt quá khả năng xử lý."
+                            )
+
+                    if stream.active:
+                        stream.stop()
+                    while True:
+                        try:
+                            process_whisper_audio(self._audio_queue.get_nowait())
+                        except queue.Empty:
+                            break
+                    remaining_audio = resampler.flush()
+                    if remaining_audio:
+                        recorded_audio.extend(remaining_audio)
+                    if len(recorded_audio) >= SAMPLE_RATE:
+                        submit_sentence()
+                finally:
+                    # Stop the microphone, then let queued sentences finish
+                    # before reporting "stopped".
+                    if stream is not None and stream.active:
+                        try:
+                            stream.stop()
+                        except Exception:
+                            pass  # The outer cleanup reports stream errors.
+                    transcriber.shutdown(wait=True)
             else:
                 self.status_changed.emit("Đang nạp mô hình tiếng Việt…")
                 model = Model(self.model_path)
@@ -195,6 +228,7 @@ class TranscriptionWorker(QThread):
                 recognizer.SetWords(False)
                 segments: list[str] = []
                 partial = ""
+                stream = open_stream()
                 self.status_changed.emit(
                     f"Đang nghe tiếng Việt "
                     f"({input_sample_rate:,} Hz → {SAMPLE_RATE:,} Hz)"

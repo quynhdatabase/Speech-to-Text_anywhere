@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+from PySide6.QtCore import Qt
 
 import voice_type.worker as worker_module
 from voice_type.worker import TranscriptionWorker
@@ -128,4 +129,152 @@ def test_worker_formats_faster_whisper_result():
         bytearray(np.zeros(32_000, dtype=np.int16).tobytes()),
     )
 
+    assert sentences == ["Xin chao."]
+
+
+class AlwaysSilentGate:
+    def __init__(self, pause_seconds, threshold):
+        pass
+
+    def observe(self, rms, now):
+        return True
+
+    def reset(self):
+        pass
+
+
+def test_worker_loads_model_before_opening_microphone(monkeypatch):
+    events = []
+
+    class RecordingStream(FakeStream):
+        def start(self):
+            events.append("stream")
+            super().start()
+
+    def fake_model(path):
+        events.append("model")
+        return object()
+
+    monkeypatch.setattr(worker_module, "Model", fake_model)
+    monkeypatch.setattr(worker_module, "KaldiRecognizer", FakeRecognizer)
+    monkeypatch.setattr(worker_module.sd, "query_devices", lambda device, kind: {
+        "default_samplerate": 16_000,
+    })
+    monkeypatch.setattr(worker_module.sd, "RawInputStream", RecordingStream)
+    monkeypatch.setattr(worker_module, "SilenceGate", AlwaysSilentGate)
+
+    OneChunkWorker().run()
+
+    assert events == ["model", "stream"]
+
+
+def test_whisper_transcription_does_not_block_audio_loop(monkeypatch):
+    import sys
+    import threading
+    import types
+
+    release = threading.Event()
+    loop_finished_while_transcribing = []
+
+    class Segment:
+        def __init__(self, text):
+            self.text = text
+
+    class BlockingWhisperModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio, **kwargs):
+            assert release.wait(timeout=5)
+            return [Segment("xin chao")], None
+
+    fake_module = types.ModuleType("faster_whisper")
+    fake_module.WhisperModel = BlockingWhisperModel
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_module)
+    monkeypatch.setattr(worker_module.sd, "query_devices", lambda device, kind: {
+        "default_samplerate": 16_000,
+    })
+    monkeypatch.setattr(worker_module.sd, "RawInputStream", FakeStream)
+    monkeypatch.setattr(worker_module, "SilenceGate", AlwaysSilentGate)
+
+    class ThreeChunkWorker(TranscriptionWorker):
+        def isInterruptionRequested(self):
+            if self._audio_queue.empty():
+                # The loop drained every chunk while Whisper is still blocked.
+                loop_finished_while_transcribing.append(not release.is_set())
+                release.set()
+                return True
+            return False
+
+    worker = ThreeChunkWorker(
+        model_path="unused",
+        input_device=None,
+        pause_seconds=3,
+        silence_threshold=500,
+        engine="faster-whisper",
+    )
+    for _ in range(3):
+        worker._audio_queue.put(np.zeros(16_000, dtype=np.int16).tobytes())
+    errors = []
+    sentences = []
+    # Sentences come from the transcription thread; deliver them directly
+    # because this test has no Qt event loop.
+    direct = Qt.ConnectionType.DirectConnection
+    worker.error_occurred.connect(errors.append, direct)
+    worker.sentence_ready.connect(sentences.append, direct)
+
+    worker.run()
+
+    assert errors == []
+    assert loop_finished_while_transcribing == [True]
+    assert sentences == ["Xin chao."] * 3
+
+
+def test_phowhisper_engine_uses_whisper_pipeline(monkeypatch):
+    import sys
+    import types
+
+    loaded_paths = []
+
+    class Segment:
+        text = "xin chao"
+
+    class FakeWhisperModel:
+        def __init__(self, path, **kwargs):
+            loaded_paths.append(path)
+
+        def transcribe(self, audio, **kwargs):
+            return [Segment()], None
+
+    fake_module = types.ModuleType("faster_whisper")
+    fake_module.WhisperModel = FakeWhisperModel
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_module)
+    monkeypatch.setattr(worker_module.sd, "query_devices", lambda device, kind: {
+        "default_samplerate": 16_000,
+    })
+    monkeypatch.setattr(worker_module.sd, "RawInputStream", FakeStream)
+    monkeypatch.setattr(worker_module, "SilenceGate", AlwaysSilentGate)
+
+    class OneChunkPhoWhisperWorker(TranscriptionWorker):
+        def isInterruptionRequested(self):
+            return self._audio_queue.empty()
+
+    worker = OneChunkPhoWhisperWorker(
+        model_path="phowhisper-dir",
+        input_device=None,
+        pause_seconds=3,
+        silence_threshold=500,
+        engine="phowhisper-small",
+    )
+    worker._audio_queue.put(np.zeros(16_000, dtype=np.int16).tobytes())
+    statuses = []
+    sentences = []
+    direct = Qt.ConnectionType.DirectConnection
+    worker.status_changed.connect(statuses.append, direct)
+    worker.sentence_ready.connect(sentences.append, direct)
+
+    worker.run()
+
+    assert loaded_paths == ["phowhisper-dir"]
+    assert statuses[0] == "Đang nạp PhoWhisper small…"
     assert sentences == ["Xin chao."]
