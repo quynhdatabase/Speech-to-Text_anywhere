@@ -74,3 +74,36 @@ def test_each_whisper_model_has_its_own_directory():
 
     directories = {faster_whisper_model_directory(engine) for engine in WHISPER_MODELS}
     assert len(directories) == len(WHISPER_MODELS)
+
+
+def test_recognized_text_shows_in_tray_by_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+    (tmp_path / "settings.json").write_text(json.dumps({}), encoding="utf-8")
+
+    assert AppConfig.load().show_recognized_in_tray is True
+
+
+def test_hiding_recognized_text_in_tray_is_saved_and_loaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+
+    AppConfig(show_recognized_in_tray=False).save()
+
+    assert AppConfig.load().show_recognized_in_tray is False
+
+
+def test_compute_device_is_saved_and_invalid_value_falls_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+    assert AppConfig.load().compute_device == "auto"
+    AppConfig(compute_device="cuda:0").save()
+    assert AppConfig.load().compute_device == "cuda:0"
+    (tmp_path / "settings.json").write_text('{"compute_device": "tpu"}', encoding="utf-8")
+    assert AppConfig.load().compute_device == "auto"

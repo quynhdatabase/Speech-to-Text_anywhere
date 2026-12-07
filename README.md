@@ -40,6 +40,15 @@ Nếu muốn duyệt chạy bản quân đồ khi phải chép mua đồ tiếng
 - F8 toggles listening. Close the window to keep the app in the system tray.
 - The **Luôn nổi trên cửa sổ khác** option keeps the main window above other
   windows and remembers the choice.
+- The **Hiện câu đã nhận dạng ở khay hệ thống** option (on by default) shows
+  each inserted sentence as a system-tray notification. Turn it off to keep the
+  text out of notifications; the choice is remembered.
+- **Xử lý trên** chooses where Whisper/PhoWhisper models run: **Tự động**
+  (the GPU if one is found, else the CPU), **CPU**, or each NVIDIA GPU that is
+  found, listed by name. On a GPU, PhoWhisper small transcribes about 10× faster
+  than on the CPU. The GPU needs an NVIDIA driver plus the CUDA 12 cuBLAS and
+  cuDNN 9 libraries on `PATH`. If they are missing, the app warns you and falls
+  back to the CPU. Vosk always runs on the CPU.
 - Audio is processed locally and is not saved or sent to a server.
 
 The model is approximately 78 MB and is downloaded only after clicking

@@ -6,6 +6,8 @@ from pathlib import Path
 
 from platformdirs import user_config_path, user_data_path
 
+from .compute import COMPUTE_AUTO, is_valid_compute_choice
+
 APP_NAME = "VoiceType"
 MODEL_NAME = "vosk-model-vn-0.4"
 MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
@@ -69,6 +71,9 @@ class AppConfig:
     input_device: int | None = None
     always_on_top: bool = False
     model_engine: str = "vosk"
+    show_recognized_in_tray: bool = True
+    # "auto", "cpu" or "cuda:<index>"; only Whisper models can use a GPU.
+    compute_device: str = COMPUTE_AUTO
 
     @classmethod
     def load(cls) -> AppConfig:
@@ -86,9 +91,17 @@ class AppConfig:
         always_on_top = data.get("always_on_top", False)
         if not isinstance(always_on_top, bool):
             raise ValueError(f"Tùy chọn luôn nổi trong cấu hình không hợp lệ: {path}")
+        show_recognized_in_tray = data.get("show_recognized_in_tray", True)
+        if not isinstance(show_recognized_in_tray, bool):
+            raise ValueError(
+                f"Tùy chọn hiện câu ở khay hệ thống không hợp lệ: {path}"
+            )
         model_engine = data.get("model_engine", "vosk")
         if model_engine not in MODEL_ENGINES:
             model_engine = VOSK_ENGINE
+        compute_device = data.get("compute_device", COMPUTE_AUTO)
+        if not is_valid_compute_choice(compute_device):
+            compute_device = COMPUTE_AUTO
 
         return cls(
             pause_seconds=min(max(pause_seconds, 1.0), 10.0),
@@ -96,6 +109,8 @@ class AppConfig:
             input_device=input_device,
             always_on_top=always_on_top,
             model_engine=model_engine,
+            show_recognized_in_tray=show_recognized_in_tray,
+            compute_device=compute_device,
         )
 
     def save(self) -> None:

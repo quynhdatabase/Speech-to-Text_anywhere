@@ -12,6 +12,13 @@ from vosk import KaldiRecognizer, Model
 
 from .config import SAMPLE_RATE, WHISPER_MODELS, is_whisper_engine
 from .audio import StreamingResampler
+from .compute import (
+    COMPUTE_CPU,
+    ComputeTarget,
+    cpu_target,
+    cuda_device_count,
+    resolve_compute,
+)
 from .silence import SilenceGate
 from .text import format_sentence, join_segments
 
@@ -32,6 +39,7 @@ class TranscriptionWorker(QThread):
         pause_seconds: float,
         silence_threshold: float,
         engine: str = "vosk",
+        compute_device: str = COMPUTE_CPU,
     ) -> None:
         super().__init__()
         self.model_path = model_path
@@ -39,6 +47,7 @@ class TranscriptionWorker(QThread):
         self.pause_seconds = pause_seconds
         self.silence_threshold = silence_threshold
         self.engine = engine
+        self.compute_device = compute_device
         self._audio_queue: queue.Queue[bytes] = queue.Queue(
             maxsize=MAX_QUEUED_BLOCKS
         )
@@ -101,6 +110,38 @@ class TranscriptionWorker(QThread):
             self.sentence_ready.emit(sentence)
         self.preview_changed.emit("")
 
+    def _load_whisper_model(self, whisper_model_class, target: ComputeTarget):
+        """Load on the chosen device; fall back to CPU if the GPU fails."""
+        if target.device == "cuda":
+            try:
+                model = whisper_model_class(
+                    self.model_path,
+                    device="cuda",
+                    device_index=target.device_index,
+                    compute_type=target.compute_type,
+                )
+                # CUDA libraries (cuBLAS/cuDNN) load on first use, so a short
+                # warm-up finds a broken GPU setup now, not mid-sentence.
+                segments, _ = model.transcribe(
+                    np.zeros(SAMPLE_RATE // 2, dtype=np.float32),
+                    language="vi",
+                    beam_size=1,
+                    without_timestamps=True,
+                )
+                list(segments)
+                return model, target
+            except Exception as error:
+                self.error_occurred.emit(
+                    f"Không dùng được {target.label} ({error}). Chuyển sang CPU."
+                )
+                target = cpu_target()
+        model = whisper_model_class(
+            self.model_path,
+            device=target.device,
+            compute_type=target.compute_type,
+        )
+        return model, target
+
     def _report_transcription_error(self, future: Future) -> None:
         error = future.exception()
         if error is not None:
@@ -136,7 +177,13 @@ class TranscriptionWorker(QThread):
 
             if is_whisper_engine(self.engine):
                 whisper_label = WHISPER_MODELS[self.engine].label
-                self.status_changed.emit(f"Đang nạp {whisper_label}…")
+                target = resolve_compute(
+                    self.compute_device,
+                    0 if self.compute_device == COMPUTE_CPU else cuda_device_count(),
+                )
+                self.status_changed.emit(
+                    f"Đang nạp {whisper_label} trên {target.label}…"
+                )
                 try:
                     from faster_whisper import WhisperModel
                 except ImportError as error:
@@ -144,10 +191,9 @@ class TranscriptionWorker(QThread):
                         "Thiếu thư viện faster-whisper. Cài lại ứng dụng hoặc chạy "
                         "python -m pip install faster-whisper."
                     ) from error
-                whisper_model = WhisperModel(
-                    self.model_path,
-                    device="cpu",
-                    compute_type="int8",
+                whisper_model, target = self._load_whisper_model(
+                    WhisperModel,
+                    target,
                 )
                 recorded_audio = bytearray()
                 # One background thread transcribes sentences in order, so this
@@ -186,7 +232,7 @@ class TranscriptionWorker(QThread):
                 try:
                     stream = open_stream()
                     self.status_changed.emit(
-                        f"Đang nghe {whisper_label} "
+                        f"Đang nghe {whisper_label} trên {target.label} "
                         f"({input_sample_rate:,} Hz → {SAMPLE_RATE:,} Hz)"
                     )
                     while not self.isInterruptionRequested():

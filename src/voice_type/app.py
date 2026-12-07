@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import sys
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtGui import QAction, QCloseEvent, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -33,6 +34,7 @@ from .config import (
     is_whisper_engine,
     model_directory,
 )
+from .compute import list_compute_options
 from .inserter import TextInserter
 from .model import (
     download_faster_whisper_model,
@@ -41,6 +43,15 @@ from .model import (
     is_model_installed,
 )
 from .worker import TranscriptionWorker
+
+
+# The same icon build_win64.bat gives VoiceType.exe.
+APP_ICON_PATH = Path(__file__).resolve().parent / "assets" / "app.ico"
+
+
+def app_icon(fallback: QIcon) -> QIcon:
+    icon = QIcon(str(APP_ICON_PATH))
+    return fallback if icon.isNull() else icon
 
 
 def engine_label(engine: str) -> str:
@@ -83,6 +94,10 @@ class VoiceTypeWindow(QMainWindow):
         self.signals.model_failed.connect(self._model_download_failed)
 
         self.setWindowTitle("VoiceType - Đọc tiếng Việt")
+        self.app_icon = app_icon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume)
+        )
+        self.setWindowIcon(self.app_icon)
         self.setMinimumWidth(440)
         self.setWindowFlag(
             Qt.WindowType.WindowStaysOnTopHint,
@@ -124,6 +139,18 @@ class VoiceTypeWindow(QMainWindow):
         self.model_combo.currentIndexChanged.connect(self._model_changed)
         form.addRow("Mô hình:", self.model_combo)
 
+        self.compute_combo = QComboBox()
+        for option in list_compute_options():
+            self.compute_combo.addItem(option.label, option.key)
+        selected_compute_index = self.compute_combo.findData(
+            self.config.compute_device
+        )
+        # A saved GPU that is no longer present shows as "auto".
+        self.compute_combo.setCurrentIndex(max(selected_compute_index, 0))
+        self.compute_combo.currentIndexChanged.connect(self._compute_changed)
+        form.addRow("Xử lý trên:", self.compute_combo)
+        self._update_compute_enabled()
+
         self.device_combo = QComboBox()
         self.device_combo.currentIndexChanged.connect(self._device_changed)
         refresh_button = QPushButton("Làm mới")
@@ -146,11 +173,16 @@ class VoiceTypeWindow(QMainWindow):
         self.always_on_top_check.setChecked(self.config.always_on_top)
         self.always_on_top_check.toggled.connect(self._always_on_top_changed)
 
+        self.show_in_tray_check = QCheckBox("Hiện câu đã nhận dạng ở khay hệ thống")
+        self.show_in_tray_check.setChecked(self.config.show_recognized_in_tray)
+        self.show_in_tray_check.toggled.connect(self._show_in_tray_changed)
+
         layout.addWidget(self.status_label)
         layout.addWidget(self.model_button)
         layout.addWidget(self.progress)
         layout.addLayout(form)
         layout.addWidget(self.always_on_top_check)
+        layout.addWidget(self.show_in_tray_check)
         layout.addWidget(self.start_button)
         layout.addWidget(QLabel("Đang nhận dạng:"))
         layout.addWidget(self.preview_label)
@@ -158,8 +190,7 @@ class VoiceTypeWindow(QMainWindow):
         self.setCentralWidget(container)
 
     def _build_tray(self) -> None:
-        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume)
-        self.tray = QSystemTrayIcon(icon, self)
+        self.tray = QSystemTrayIcon(self.app_icon, self)
         self.tray.setToolTip(APP_NAME)
         from PySide6.QtWidgets import QMenu
 
@@ -215,6 +246,18 @@ class VoiceTypeWindow(QMainWindow):
         self.config.model_engine = self.model_combo.itemData(index)
         self._save_config()
         self._update_model_state()
+        self._update_compute_enabled()
+
+    def _compute_changed(self, index: int) -> None:
+        self.config.compute_device = self.compute_combo.itemData(index)
+        self._save_config()
+
+    def _update_compute_enabled(self, running: bool = False) -> None:
+        whisper = is_whisper_engine(self.config.model_engine)
+        self.compute_combo.setEnabled(whisper and not running)
+        self.compute_combo.setToolTip(
+            "" if whisper else "Vosk chỉ chạy trên CPU; GPU dùng cho các mô hình Whisper."
+        )
 
     def _always_on_top_changed(self, enabled: bool) -> None:
         self.config.always_on_top = enabled
@@ -226,6 +269,10 @@ class VoiceTypeWindow(QMainWindow):
                 self.showMinimized()
             else:
                 self.show()
+        self._save_config()
+
+    def _show_in_tray_changed(self, enabled: bool) -> None:
+        self.config.show_recognized_in_tray = enabled
         self._save_config()
 
     def _save_config(self) -> None:
@@ -335,6 +382,7 @@ class VoiceTypeWindow(QMainWindow):
             self.config.pause_seconds,
             self.config.silence_threshold,
             engine=engine,
+            compute_device=self.config.compute_device,
         )
         self.worker.status_changed.connect(self._status_changed)
         self.worker.preview_changed.connect(self.preview_label.setText)
@@ -354,7 +402,8 @@ class VoiceTypeWindow(QMainWindow):
                 f"clipboard trên macOS hoặc quyền nhập bàn phím: {error}"
             )
             return
-        self.tray.showMessage(APP_NAME, f"Đã chèn: {sentence}")
+        if self.config.show_recognized_in_tray:
+            self.tray.showMessage(APP_NAME, f"Đã chèn: {sentence}")
 
     def _show_worker_error(self, error: str) -> None:
         self.status_label.setText(f"Lỗi: {error}")
@@ -369,6 +418,7 @@ class VoiceTypeWindow(QMainWindow):
         self.tray_toggle_action.setText("Dừng nghe" if running else "Bắt đầu nghe")
         self.device_combo.setEnabled(not running)
         self.model_combo.setEnabled(not running)
+        self._update_compute_enabled(running)
         self.pause_spin.setEnabled(not running)
         self.tray.setToolTip(f"{APP_NAME} — {status}")
 
@@ -403,6 +453,8 @@ class VoiceTypeWindow(QMainWindow):
 def main() -> int:
     application = QApplication(sys.argv)
     application.setApplicationName(APP_NAME)
+    # Also used by message boxes, including the startup error below.
+    application.setWindowIcon(app_icon(application.windowIcon()))
     application.setQuitOnLastWindowClosed(False)
     try:
         window = VoiceTypeWindow()

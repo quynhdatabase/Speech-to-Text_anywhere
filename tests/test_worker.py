@@ -276,5 +276,81 @@ def test_phowhisper_engine_uses_whisper_pipeline(monkeypatch):
     worker.run()
 
     assert loaded_paths == ["phowhisper-dir"]
-    assert statuses[0] == "Đang nạp PhoWhisper small…"
+    assert statuses[0] == "Đang nạp PhoWhisper small trên CPU…"
     assert sentences == ["Xin chao."]
+
+
+def _install_fake_whisper(monkeypatch, model_class):
+    import sys
+    import types
+
+    fake_module = types.ModuleType("faster_whisper")
+    fake_module.WhisperModel = model_class
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_module)
+    monkeypatch.setattr(worker_module.sd, "query_devices", lambda device, kind: {
+        "default_samplerate": 16_000,
+    })
+    monkeypatch.setattr(worker_module.sd, "RawInputStream", FakeStream)
+    monkeypatch.setattr(worker_module, "SilenceGate", AlwaysSilentGate)
+
+
+class _NoAudioWorker(TranscriptionWorker):
+    def isInterruptionRequested(self):
+        return True
+
+
+def test_whisper_runs_on_gpu_when_selected(monkeypatch):
+    loads = []
+
+    class FakeWhisperModel:
+        def __init__(self, path, **kwargs):
+            loads.append(kwargs)
+
+        def transcribe(self, audio, **kwargs):
+            return iter([]), None
+
+    _install_fake_whisper(monkeypatch, FakeWhisperModel)
+    monkeypatch.setattr(worker_module, "cuda_device_count", lambda: 1)
+    worker = _NoAudioWorker("dir", None, 3, 500, engine="phowhisper-small",
+                            compute_device="auto")
+    statuses, errors = [], []
+    direct = Qt.ConnectionType.DirectConnection
+    worker.status_changed.connect(statuses.append, direct)
+    worker.error_occurred.connect(errors.append, direct)
+
+    worker.run()
+
+    assert errors == []
+    assert loads == [{"device": "cuda", "device_index": 0, "compute_type": "float16"}]
+    assert statuses[0] == "Đang nạp PhoWhisper small trên GPU 0…"
+    assert statuses[1].startswith("Đang nghe PhoWhisper small trên GPU 0 ")
+
+
+def test_whisper_falls_back_to_cpu_when_gpu_fails(monkeypatch):
+    loads = []
+
+    class FakeWhisperModel:
+        def __init__(self, path, **kwargs):
+            loads.append(kwargs["device"])
+            self.device = kwargs["device"]
+
+        def transcribe(self, audio, **kwargs):
+            if self.device == "cuda":
+                raise RuntimeError("Library cublas64_12.dll is not found")
+            return iter([]), None
+
+    _install_fake_whisper(monkeypatch, FakeWhisperModel)
+    monkeypatch.setattr(worker_module, "cuda_device_count", lambda: 1)
+    worker = _NoAudioWorker("dir", None, 3, 500, engine="faster-whisper",
+                            compute_device="cuda:0")
+    statuses, errors = [], []
+    direct = Qt.ConnectionType.DirectConnection
+    worker.status_changed.connect(statuses.append, direct)
+    worker.error_occurred.connect(errors.append, direct)
+
+    worker.run()
+
+    assert loads == ["cuda", "cpu"]
+    assert len(errors) == 1 and "cublas64_12.dll" in errors[0]
+    assert statuses[1].startswith("Đang nghe Faster-Whisper small trên CPU ")
+    assert statuses[-1] == "Đã dừng nghe"
