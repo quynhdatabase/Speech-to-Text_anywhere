@@ -78,6 +78,8 @@ class AppConfig:
     hotkey_enabled: bool = True
     # Qt portable text, e.g. "F8" or "Ctrl+Alt+Space".
     hotkey: str = DEFAULT_HOTKEY
+    # True: closing the window hides it to the tray; False: quits the app.
+    close_to_tray: bool = True
 
     @classmethod
     def load(cls) -> AppConfig:
@@ -114,6 +116,9 @@ class AppConfig:
             to_pynput_hotkey(hotkey if isinstance(hotkey, str) else "")
         except ValueError:
             hotkey = DEFAULT_HOTKEY
+        close_to_tray = data.get("close_to_tray", True)
+        if not isinstance(close_to_tray, bool):
+            raise ValueError(f"Tùy chọn khi đóng cửa sổ không hợp lệ: {path}")
 
         return cls(
             pause_seconds=min(max(pause_seconds, 1.0), 10.0),
@@ -125,6 +130,7 @@ class AppConfig:
             compute_device=compute_device,
             hotkey_enabled=hotkey_enabled,
             hotkey=hotkey,
+            close_to_tray=close_to_tray,
         )
 
     def save(self) -> None:

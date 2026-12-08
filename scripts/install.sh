@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Cài VoiceType trên Ubuntu 22.04 / Linux Mint 21 trở lên (chạy từ mã nguồn).
 #
-#   bash install.sh
+#   bash scripts/install.sh
 #
 # Chạy bằng user thường; script chỉ gọi sudo khi thiếu gói hệ thống.
 # Chạy lại nhiều lần cũng được.
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+# Script nằm trong scripts/, thư mục dự án là thư mục cha.
+cd "$(dirname "$(readlink -f "$0")")/.."
 ROOT="$PWD"
 VENV="$ROOT/.venv"
 
@@ -15,8 +16,8 @@ die() {
     exit 1
 }
 
-[ "$(id -u)" -ne 0 ] || die "đừng chạy bằng sudo/root. Chạy: bash install.sh"
-[ -f pyproject.toml ] || die "không thấy pyproject.toml. Đặt install.sh trong thư mục dự án."
+[ "$(id -u)" -ne 0 ] || die "đừng chạy bằng sudo/root. Chạy: bash scripts/install.sh"
+[ -f pyproject.toml ] || die "không thấy pyproject.toml. Giữ install.sh trong thư mục scripts/ của dự án."
 command -v apt-get >/dev/null || die "script này chỉ hỗ trợ bản Linux dùng apt (Ubuntu, Mint, Debian)."
 
 echo "==> 1/3 Kiểm tra gói hệ thống"
@@ -54,7 +55,7 @@ echo "==> 3/3 Cài thư viện Python (lần đầu tải vài trăm MB)"
 
 echo
 echo "Cài xong. Chạy ứng dụng:"
-printf '  %q %q\n' "$VENV/bin/python" "$ROOT/run_voice_type.py"
+printf '  bash %q\n' "$ROOT/scripts/run.sh"
 if [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; then
     echo
     echo "Chú ý: bạn đang dùng Wayland. Phím tắt và dán văn bản cần phiên Xorg."

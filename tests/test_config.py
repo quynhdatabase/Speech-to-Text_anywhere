@@ -97,6 +97,19 @@ def test_hiding_recognized_text_in_tray_is_saved_and_loaded(tmp_path, monkeypatc
     assert AppConfig.load().show_recognized_in_tray is False
 
 
+def test_close_to_tray_defaults_on_and_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+    (tmp_path / "settings.json").write_text(json.dumps({}), encoding="utf-8")
+    assert AppConfig.load().close_to_tray is True
+
+    AppConfig(close_to_tray=False).save()
+
+    assert AppConfig.load().close_to_tray is False
+
+
 def test_compute_device_is_saved_and_invalid_value_falls_back(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "voice_type.config.user_config_path",

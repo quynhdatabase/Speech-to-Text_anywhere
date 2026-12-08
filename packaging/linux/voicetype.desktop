@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=VoiceType
+GenericName=Speech to Text
+GenericName[vi]=Nhận dạng giọng nói
+Comment=Vietnamese offline speech-to-text that types into any app
+Comment[vi]=Nhận dạng giọng nói tiếng Việt offline và dán vào ứng dụng đang mở
+Exec=voicetype
+Icon=voicetype
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=speech;voice;dictation;vietnamese;

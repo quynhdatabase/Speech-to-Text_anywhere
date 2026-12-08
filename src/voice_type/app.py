@@ -47,7 +47,7 @@ from .model import (
 from .worker import TranscriptionWorker
 
 
-# The same icon build_win64.bat gives VoiceType.exe.
+# The same icon packaging/windows/build.bat gives VoiceType.exe.
 APP_ICON_PATH = Path(__file__).resolve().parent / "assets" / "app.ico"
 
 
@@ -190,6 +190,17 @@ class VoiceTypeWindow(QMainWindow):
         hotkey_widget = QWidget()
         hotkey_widget.setLayout(hotkey_row)
         form.addRow("Phím tắt bật/tắt nghe:", hotkey_widget)
+
+        self.close_action_combo = QComboBox()
+        self.close_action_combo.addItem("Thu về khay hệ thống", True)
+        self.close_action_combo.addItem("Thoát hẳn ứng dụng", False)
+        self.close_action_combo.setCurrentIndex(
+            self.close_action_combo.findData(self.config.close_to_tray)
+        )
+        self.close_action_combo.currentIndexChanged.connect(
+            self._close_action_changed
+        )
+        form.addRow("Khi đóng cửa sổ:", self.close_action_combo)
 
         self.always_on_top_check = QCheckBox("Luôn nổi trên cửa sổ khác")
         self.always_on_top_check.setChecked(self.config.always_on_top)
@@ -353,6 +364,10 @@ class VoiceTypeWindow(QMainWindow):
         self.config.show_recognized_in_tray = enabled
         self._save_config()
 
+    def _close_action_changed(self, index: int) -> None:
+        self.config.close_to_tray = self.close_action_combo.itemData(index)
+        self._save_config()
+
     def _save_config(self) -> None:
         try:
             self.config.save()
@@ -512,12 +527,15 @@ class VoiceTypeWindow(QMainWindow):
             self.activateWindow()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.tray.isVisible():
+        if self.config.close_to_tray and self.tray.isVisible():
             event.ignore()
             self.hide()
             self.tray.showMessage(APP_NAME, "Ứng dụng tiếp tục chạy nền.")
         else:
             event.accept()
+            # The app keeps running after its last window closes (for the
+            # tray), so quit explicitly.
+            QApplication.instance().quit()
 
     def shutdown(self) -> None:
         if self.worker and self.worker.isRunning():
@@ -530,6 +548,9 @@ class VoiceTypeWindow(QMainWindow):
 def main() -> int:
     application = QApplication(sys.argv)
     application.setApplicationName(APP_NAME)
+    # Matches voicetype.desktop from the Linux package, so the desktop shows the
+    # menu entry's name and icon for the window.
+    application.setDesktopFileName("voicetype")
     # Also used by message boxes, including the startup error below.
     application.setWindowIcon(app_icon(application.windowIcon()))
     application.setQuitOnLastWindowClosed(False)
