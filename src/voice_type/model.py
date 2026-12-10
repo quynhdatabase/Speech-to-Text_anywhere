@@ -15,6 +15,7 @@ from .config import (
     WHISPER_MODELS,
     faster_whisper_model_directory,
     model_directory,
+    model_subfolders,
 )
 
 ProgressCallback = Callable[[int, int | None], None]
@@ -156,3 +157,26 @@ def download_faster_whisper_model(
     if progress:
         progress(1, 1)
     return destination
+
+
+def move_models(source: Path, target: Path) -> list[str]:
+    """Move the installed models from ``source`` into ``target``.
+
+    A model whose subfolder already exists in ``target`` is left where it is.
+    Returns the subfolder names that were moved.
+    """
+    source = source.resolve()
+    target = target.resolve()
+    if source == target:
+        return []
+    if target.is_relative_to(source):
+        raise ValueError("Thư mục mới không được nằm bên trong thư mục cũ.")
+    target.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for name in model_subfolders():
+        current = source / name
+        if current.is_dir() and not (target / name).exists():
+            # Across drives this copies, then deletes the original.
+            shutil.move(str(current), str(target / name))
+            moved.append(name)
+    return moved

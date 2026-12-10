@@ -80,6 +80,8 @@ class AppConfig:
     hotkey: str = DEFAULT_HOTKEY
     # True: closing the window hides it to the tray; False: quits the app.
     close_to_tray: bool = True
+    # Folder that holds the downloaded models; "" means default_models_root().
+    models_dir: str = ""
 
     @classmethod
     def load(cls) -> AppConfig:
@@ -119,6 +121,9 @@ class AppConfig:
         close_to_tray = data.get("close_to_tray", True)
         if not isinstance(close_to_tray, bool):
             raise ValueError(f"Tùy chọn khi đóng cửa sổ không hợp lệ: {path}")
+        models_dir = data.get("models_dir", "")
+        if not isinstance(models_dir, str):
+            models_dir = ""
 
         return cls(
             pause_seconds=min(max(pause_seconds, 1.0), 10.0),
@@ -131,6 +136,7 @@ class AppConfig:
             hotkey_enabled=hotkey_enabled,
             hotkey=hotkey,
             close_to_tray=close_to_tray,
+            models_dir=models_dir.strip(),
         )
 
     def save(self) -> None:
@@ -142,10 +148,32 @@ class AppConfig:
         )
 
 
+def default_models_root() -> Path:
+    return user_data_path(APP_NAME, appauthor=False) / "models"
+
+
+# The folder chosen in the app (AppConfig.models_dir); None for the default.
+_models_root: Path | None = None
+
+
+def set_models_root(path: str | Path | None) -> None:
+    """Use ``path`` for all models from now on; empty or None for the default."""
+    global _models_root
+    _models_root = Path(path) if path else None
+
+
+def models_root() -> Path:
+    return _models_root or default_models_root()
+
+
+def model_subfolders() -> tuple[str, ...]:
+    """The subfolder of models_root() that each model is installed in."""
+    return (MODEL_NAME, *(spec.directory_name for spec in WHISPER_MODELS.values()))
+
+
 def model_directory() -> Path:
-    return user_data_path(APP_NAME, appauthor=False) / "models" / MODEL_NAME
+    return models_root() / MODEL_NAME
 
 
 def faster_whisper_model_directory(engine: str = "faster-whisper") -> Path:
-    spec = WHISPER_MODELS[engine]
-    return user_data_path(APP_NAME, appauthor=False) / "models" / spec.directory_name
+    return models_root() / WHISPER_MODELS[engine].directory_name

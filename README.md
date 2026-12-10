@@ -62,7 +62,10 @@ to delete them.
   press a new key or combination (for example Ctrl+Alt+Space). F1–F24, Insert,
   Pause, Scroll Lock and Print Screen work alone; other keys need Ctrl, Alt or
   Win so typing them does not toggle listening. The change applies at once and
-  is remembered.
+  is remembered. Each press shows a small popup in the bottom-right corner of
+  the screen (**Bắt đầu nghe** or **Đã dừng nghe**) that fades out after
+  3 seconds. It does not take the focus, so text still goes to the app you
+  were typing in.
 - **Khi đóng cửa sổ** chooses what the window's close button does: **Thu về
   khay hệ thống** (default) keeps the app running in the system tray, **Thoát
   hẳn ứng dụng** quits it.
@@ -77,6 +80,9 @@ to delete them.
   than on the CPU. The GPU needs an NVIDIA driver plus the CUDA 12 cuBLAS and
   cuDNN 9 libraries on `PATH`. If they are missing, the app warns you and falls
   back to the CPU. Vosk always runs on the CPU.
+- **Thư mục mô hình** shows where models are stored and lets you move them to
+  another folder (see
+  [Where models and settings are stored](#where-models-and-settings-are-stored)).
 - The window, tray and the built program share the same app icon.
 - Every option is saved in `settings.json` and restored the next time the app
   starts (see below for its location).
@@ -89,9 +95,9 @@ works offline.
 
 ## Where models and settings are stored
 
-Downloaded models are kept in the user's data folder, not next to the app, so
-rebuilding or replacing the app does not delete them and they are not
-downloaded again:
+By default, downloaded models are kept in the user's data folder, not next to
+the app, so rebuilding or replacing the app does not delete them and they are
+not downloaded again:
 
 | OS | Models | Settings (`settings.json`) |
 |---|---|---|
@@ -107,6 +113,13 @@ Each model has its own subfolder:
 | `faster-whisper-small` | Faster-Whisper small | ~460 MB |
 | `phowhisper-small` | PhoWhisper small | ~460 MB |
 | `phowhisper-medium` | PhoWhisper medium | ~1.5 GB |
+
+**Thư mục mô hình** in the app shows the folder in use. **Mở** opens it,
+**Đổi…** picks another folder (for example on a drive with more space) and
+**Mặc định** goes back to the folder above. When the folder changes, the app
+offers to move the models already downloaded; models you do not move stay in
+the old folder and must be downloaded again. The chosen folder is saved in
+`settings.json` as `models_dir`.
 
 To free disk space, delete a model's subfolder; the app offers to download it
 again the next time that model is selected. To use the app on a machine without

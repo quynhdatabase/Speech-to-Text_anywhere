@@ -130,3 +130,35 @@ def test_downloader_installs_official_vietnamese_archive_layout(
 
     assert model_module.download_model() == model_path
     assert is_model_installed(model_path)
+
+
+def test_move_models_moves_installed_models_only(tmp_path: Path):
+    from voice_type.model import move_models
+
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    (old / "vosk-model-vn-0.4" / "am").mkdir(parents=True)
+    (old / "vosk-model-vn-0.4" / "am" / "final.mdl").write_text("x")
+    (old / "phowhisper-small").mkdir()
+    (old / "unrelated").mkdir()
+    # Already in the new folder: left in the old one, not overwritten.
+    (new / "phowhisper-small").mkdir(parents=True)
+    (new / "phowhisper-small" / "model.bin").write_text("new")
+    (old / "phowhisper-small" / "model.bin").write_text("old")
+
+    moved = move_models(old, new)
+
+    assert moved == ["vosk-model-vn-0.4"]
+    assert (new / "vosk-model-vn-0.4" / "am" / "final.mdl").read_text() == "x"
+    assert not (old / "vosk-model-vn-0.4").exists()
+    assert (new / "phowhisper-small" / "model.bin").read_text() == "new"
+    assert (old / "phowhisper-small" / "model.bin").read_text() == "old"
+    assert (old / "unrelated").is_dir()
+
+
+def test_move_models_rejects_folder_inside_old_one(tmp_path: Path):
+    from voice_type.model import move_models
+
+    with pytest.raises(ValueError):
+        move_models(tmp_path, tmp_path / "inside")
+    assert move_models(tmp_path, tmp_path) == []

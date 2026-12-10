@@ -72,13 +72,43 @@ def test_close_hides_to_tray_or_quits(
     assert len(quits) == quit_calls
 
 
-def test_app_icon_matches_exe_icon_file():
-    from PySide6.QtGui import QGuiApplication, QIcon
+def test_app_icon_matches_exe_icon_file(qapp):
+    from PySide6.QtGui import QIcon
 
     from voice_type.app import APP_ICON_PATH, app_icon
 
-    application = QGuiApplication.instance() or QGuiApplication([])
     assert APP_ICON_PATH.is_file()
     icon = app_icon(QIcon())
     assert not icon.isNull()
-    assert application is not None
+
+
+class FakeWorker:
+    def __init__(self, running):
+        self.running = running
+
+    def isRunning(self):
+        return self.running
+
+
+@pytest.mark.parametrize("worker_before, starts, expected", [
+    (None, True, ["Bắt đầu nghe — hãy nói"]),
+    (FakeWorker(True), False, ["Đã dừng nghe"]),
+    # No model yet: the app asks to download one and does not start.
+    (None, False, []),
+])
+def test_hotkey_toggle_shows_popup_with_new_state(worker_before, starts, expected):
+    shown = []
+    window = SimpleNamespace(
+        worker=worker_before,
+        toast=SimpleNamespace(show_message=shown.append),
+    )
+
+    def toggle_listening():
+        if starts:
+            window.worker = FakeWorker(True)
+
+    window.toggle_listening = toggle_listening
+
+    VoiceTypeWindow._hotkey_toggle(window)
+
+    assert shown == expected

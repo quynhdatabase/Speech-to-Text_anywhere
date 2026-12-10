@@ -134,3 +134,39 @@ def test_hotkey_settings_are_saved_and_bad_hotkey_falls_back(tmp_path, monkeypat
     assert (loaded.hotkey_enabled, loaded.hotkey) == (False, "Ctrl+Alt+Space")
     (tmp_path / "settings.json").write_text('{"hotkey": "A"}', encoding="utf-8")
     assert AppConfig.load().hotkey == "F8"
+
+
+def test_models_dir_defaults_to_user_data_and_can_be_changed(tmp_path, monkeypatch):
+    from voice_type import config
+
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+    monkeypatch.setattr(config, "_models_root", None)
+    assert AppConfig.load().models_dir == ""
+    assert config.models_root() == config.default_models_root()
+
+    custom = tmp_path / "my models"
+    AppConfig(models_dir=str(custom)).save()
+    loaded = AppConfig.load()
+    assert loaded.models_dir == str(custom)
+
+    config.set_models_root(loaded.models_dir)
+    assert config.model_directory() == custom / config.MODEL_NAME
+    assert config.faster_whisper_model_directory("phowhisper-small") == (
+        custom / "phowhisper-small"
+    )
+    config.set_models_root("")
+    assert config.models_root() == config.default_models_root()
+
+
+def test_invalid_models_dir_falls_back_to_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "voice_type.config.user_config_path",
+        lambda *args, **kwargs: tmp_path,
+    )
+    (tmp_path / "settings.json").write_text(
+        json.dumps({"models_dir": 5}), encoding="utf-8"
+    )
+    assert AppConfig.load().models_dir == ""
